@@ -48,6 +48,19 @@ pub trait Slot<N>: Send + Sync + 'static {
     /// Returns the related models the field holds, or `None` when the relation isn't loaded.
     fn loaded_mut(&mut self) -> Option<Vec<&mut N>>;
 
+    /// Returns whether the relation is loaded, without the copy that `loaded_mut` makes of a
+    /// shared model.
+    fn is_loaded(&self) -> bool;
+
+    /// Empties the field, so the relation reads as not loaded. Aggregates stay.
+    fn unset(&mut self);
+
+    /// Returns the address of the model the field shares with other parents, which tells the
+    /// parents that hold the same model apart from those that hold equal copies.
+    fn shared(&self) -> Option<usize> {
+        None
+    }
+
     /// Returns the values that queries computed from the related rows.
     fn aggregates(&self) -> &Aggregates;
 
@@ -466,6 +479,19 @@ macro_rules! single {
                 self.value.is_some()
             }
 
+            /// Puts `value` into the field, as if the relation had loaded it, like Eloquent's
+            /// `setRelation`. Aggregates such as a count stay as they are.
+            pub fn set(&mut self, value: T) {
+                self.value = Some(Arc::new(value));
+            }
+
+            /// Empties the field, so the relation reads as not loaded, like Eloquent's
+            /// `unsetRelation`. Aggregates such as a count stay. Other parents that shared the
+            /// model keep it.
+            pub fn unset(&mut self) {
+                self.value = None;
+            }
+
             #[doc(hidden)]
             pub fn __serialize<S: Serializer>(
                 &self,
@@ -601,13 +627,24 @@ macro_rules! single {
                 Ok(())
             }
 
-
             fn share(&mut self, other: &Self) {
                 self.value.clone_from(&other.value);
             }
 
             fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
                 self.value.as_mut().map(|model| vec![Arc::make_mut(model)])
+            }
+
+            fn is_loaded(&self) -> bool {
+                self.value.is_some()
+            }
+
+            fn unset(&mut self) {
+                self.value = None;
+            }
+
+            fn shared(&self) -> Option<usize> {
+                self.value.as_ref().map(|model| Arc::as_ptr(model).addr())
             }
 
             fn aggregates(&self) -> &Aggregates {
@@ -628,13 +665,24 @@ macro_rules! single {
                 Ok(())
             }
 
-
             fn share(&mut self, other: &Self) {
                 self.value.clone_from(&other.value);
             }
 
             fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
                 self.value.as_mut().map(|model| Arc::make_mut(model).iter_mut().collect())
+            }
+
+            fn is_loaded(&self) -> bool {
+                self.value.is_some()
+            }
+
+            fn unset(&mut self) {
+                self.value = None;
+            }
+
+            fn shared(&self) -> Option<usize> {
+                self.value.as_ref().map(|model| Arc::as_ptr(model).addr())
             }
 
             fn aggregates(&self) -> &Aggregates {
@@ -680,6 +728,18 @@ macro_rules! list {
             /// Returns whether the relation is loaded.
             pub const fn is_loaded(&self) -> bool {
                 self.models.is_some()
+            }
+
+            /// Puts `models` into the field, as if the relation had loaded them, like Eloquent's
+            /// `setRelation`. Aggregates such as a count stay as they are.
+            pub fn set(&mut self, models: Vec<list!(@item T $($join)?)>) {
+                self.models = Some(models);
+            }
+
+            /// Empties the field, so the relation reads as not loaded, like Eloquent's
+            /// `unsetRelation`. Aggregates such as a count stay.
+            pub fn unset(&mut self) {
+                self.models = None;
             }
 
             /// Returns the number of related rows that `with_count` counted, or the number of
@@ -842,10 +902,17 @@ macro_rules! list {
                 Ok(())
             }
 
-
             fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
                 let models = self.models.as_mut()?;
                 Some(models.iter_mut().map(<Self::Join as JoinItem<N>>::__model_mut).collect())
+            }
+
+            fn is_loaded(&self) -> bool {
+                self.models.is_some()
+            }
+
+            fn unset(&mut self) {
+                self.models = None;
             }
 
             fn aggregates(&self) -> &Aggregates {
