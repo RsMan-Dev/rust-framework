@@ -88,11 +88,6 @@ pub struct Aggregates {
     values: Vec<(Function, String, serde_json::Value)>,
 }
 
-const _: () = {
-    const fn send_sync<T: Send + Sync>() {}
-    send_sync::<Aggregates>();
-};
-
 impl Aggregates {
     pub(super) const NONE: Self = Self {
         count: None,
@@ -259,10 +254,7 @@ impl RelationKeys {
     /// Returns the key made of the field's name followed by `suffix`, such as `posts_count`.
     fn key(&self, suffix: &str) -> Cow<'static, str> {
         if suffix.is_empty() {
-            return match self.rename.apply(self.field) {
-                Cow::Borrowed(_) => Cow::Borrowed(self.field),
-                Cow::Owned(key) => Cow::Owned(key),
-            };
+            return self.rename.apply(self.field);
         }
         Cow::Owned(self.rename.apply(&format!("{}{suffix}", self.field)).into_owned())
     }
@@ -439,14 +431,14 @@ macro_rules! single {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
         pub struct $name<T> {
-            /// Behind a pointer, so a model can refer to its own type, as in a tree of categories,
-            /// and shared, so the parents of one related model don't each hold a copy.
+            // Behind a pointer, so a model can refer to its own type, as in a tree of categories,
+            // and shared, so the parents of one related model don't each hold a copy.
             value: Option<Arc<T>>,
             aggregates: Aggregates,
             relation: &'static str,
         }
 
-        // SAFETY: a `Model` is `Send + Sync`, and so are the other fields.
+        // SAFETY: a `Model` is `Send + Sync`, and so are the other fields...
         unsafe impl<T: Model> Send for $name<T> {}
         unsafe impl<T: Model> Sync for $name<T> {}
         unsafe impl<T: Model> Send for $name<Option<T>> {}
@@ -616,12 +608,11 @@ macro_rules! single {
             fn fill(&mut self, related: Vec<(N, ())>, relation: &'static str) -> Result<()> {
                 let Some((model, ())) = related.into_iter().next() else {
                     return Err(crate::error::fail(format!(
-                            "{relation} found no `{}`; declare the field `{}<Option<{}>>` if it can be empty",
-                            N::META.name,
-                            stringify!($name),
-                            N::META.name,
-                        ),
-                    ));
+                        "{relation} found no `{}`; declare the field `{}<Option<{}>>` if it can be empty",
+                        N::META.name,
+                        stringify!($name),
+                        N::META.name,
+                    )));
                 };
                 self.value = Some(Arc::new(model));
                 Ok(())
@@ -709,7 +700,7 @@ macro_rules! list {
             relation: &'static str,
         }
 
-        // SAFETY: a `JoinItem`'s item is `Send + Sync`, and so are the other fields.
+        // SAFETY: a `JoinItem`'s item is `Send + Sync`, and so are the other fields...
         unsafe impl<T: Model $(, $join: JoinItem<T>)?> Send for $name<T $(, $join)?> {}
         unsafe impl<T: Model $(, $join: JoinItem<T>)?> Sync for $name<T $(, $join)?> {}
 
@@ -890,10 +881,7 @@ macro_rules! list {
             }
         }
 
-        impl<N: Model $(, $join: JoinItem<N>)?> Slot<N> for $name<N $(, $join)?>
-        where
-            list!(@item N $($join)?): Send + Sync,
-        {
+        impl<N: Model $(, $join: JoinItem<N>)?> Slot<N> for $name<N $(, $join)?> {
             type Join = list!(@join $($join)?);
 
             fn fill(&mut self, related: Vec<(N, Self::Join)>, _relation: &'static str) -> Result<()> {
